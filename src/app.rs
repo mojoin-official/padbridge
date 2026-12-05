@@ -102,6 +102,8 @@ struct Shared {
     running: AtomicBool,
     /// Most recent report, for live previews.
     last_report: Mutex<Report>,
+    /// Inputs held right now (and recent wheel notches), for the app's live highlights.
+    live: Mutex<crate::live::LiveInputs>,
     /// Deadzone finder state; while running it overrides one stick.
     test: Mutex<StickTest>,
     /// Follow the game's frame rate with the mouse smoothing.
@@ -149,6 +151,13 @@ fn announce(sh: &Shared, action: Option<Action>) {
 
 /// Common path for key and button edges. Returns true to swallow.
 fn dispatch(sh: &Shared, src: Source, edge: Edge) -> bool {
+    {
+        let mut live = lock(&sh.live);
+        match edge {
+            Edge::Down => live.down(src),
+            Edge::Up => live.up(src),
+        }
+    }
     if sh.sniff {
         if edge == Edge::Down {
             let _ = sh.notices.send(Notice::Sniff(src.to_string()));
@@ -218,6 +227,7 @@ unsafe fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
         w @ (WM_MOUSEWHEEL | WM_MOUSEHWHEEL) => {
             let vertical = w == WM_MOUSEWHEEL;
             let delta = i32::from(hi as u16 as i16);
+            note_wheel(&sh, vertical, delta);
             if sh.sniff {
                 let name = match (vertical, delta > 0) {
                     (true, true) => "WheelUp",
@@ -327,6 +337,14 @@ unsafe extern "system" fn wnd_proc(
 // Driver input (Interception)
 // ---------------------------------------------------------------------------------------------
 
+/// Lights the wheel direction in the app for a moment.
+fn note_wheel(sh: &Shared, vertical: bool, delta: i32) {
+    if delta != 0 {
+        let src = Source::Wheel(wheel_name(vertical, delta > 0));
+        lock(&sh.live).flash(src, Instant::now());
+    }
+}
+
 fn wheel_name(vertical: bool, positive: bool) -> WheelDir {
     match (vertical, positive) {
         (true, true) => WheelDir::Up,
@@ -351,6 +369,7 @@ fn filter_mouse(sh: &Shared, m: &mut MouseStroke) -> bool {
             continue;
         }
         let delta = i32::from(m.rolling);
+        note_wheel(sh, vertical, delta);
         let swallow = if sh.sniff {
             let _ = sh.notices.send(Notice::Sniff(
                 Source::Wheel(wheel_name(vertical, delta > 0)).to_string(),
@@ -1069,6 +1088,7 @@ impl Runtime {
             game_exe: cfg.general.game_exe.trim().to_string(),
             running: AtomicBool::new(true),
             last_report: Mutex::new(Report::default()),
+            live: Mutex::new(crate::live::LiveInputs::default()),
             test: Mutex::new(StickTest::Idle),
             adaptive: cfg.mouse.adaptive_frame_rate && !cfg.axes.is_empty(),
             frame_rate: Mutex::new(None),
@@ -1200,6 +1220,12 @@ impl Runtime {
     /// movement is not reaching padbridge).
     pub fn mouse_events(&self) -> u64 {
         self.shared.raw_packets.load(Ordering::Relaxed)
+    }
+
+    /// Keys, buttons and wheel notches padbridge saw held right now. Includes inputs it swallows,
+    /// which Windows' own key state no longer shows.
+    pub fn held_sources(&self) -> Vec<Source> {
+        lock(&self.shared.live).snapshot(Instant::now())
     }
 
     /// The report most recently produced (neutral when stopped or in sniff mode).

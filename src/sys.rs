@@ -381,6 +381,8 @@ api! {
         fn TranslateMessage(msg: *const MSG) -> BOOL;
         fn DispatchMessageW(msg: *const MSG) -> LRESULT;
         fn PostQuitMessage(exit_code: i32);
+        fn GetAsyncKeyState(vk: i32) -> i16;
+        fn MapVirtualKeyW(code: u32, map_type: u32) -> u32;
         fn PostThreadMessageW(thread_id: u32, msg: u32, wparam: WPARAM, lparam: LPARAM) -> BOOL;
         fn SetWindowsHookExW(id: i32, proc_: HOOKPROC, module: HINSTANCE, thread_id: u32) -> HHOOK;
         fn UnhookWindowsHookEx(hook: HHOOK) -> BOOL;

@@ -3,6 +3,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod icon;
+mod live_view;
 mod settings;
 mod stick;
 mod theme;
@@ -104,6 +105,9 @@ pub struct PadApp {
     pub diag_rx: Option<std::sync::mpsc::Receiver<padbridge::diag::Facts>>,
     /// Path to Interception's install-interception.exe.
     pub installer_path: String,
+    /// What is pressed right now, read once per frame.
+    pub live: live_view::LiveView,
+    feeds: live_view::LiveFeeds,
 }
 
 impl PadApp {
@@ -118,6 +122,8 @@ impl PadApp {
             hotkey_text: [String::new(), String::new()],
             hotkey_err: [None, None],
             recording: None,
+            live: live_view::LiveView::default(),
+            feeds: live_view::LiveFeeds::default(),
             tab: Tab::Keyboard,
             selected_input: None,
             selected_output: None,
@@ -842,6 +848,7 @@ impl eframe::App for PadApp {
         self.poll_runtime();
         self.poll_pick(ctx);
         self.poll_diag(ctx);
+        self.poll_live(ctx);
         if self.running() {
             // Live preview and log.
             ctx.request_repaint_after(Duration::from_millis(30));

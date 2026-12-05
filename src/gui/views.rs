@@ -13,11 +13,50 @@ struct SlotLook {
     stroke: Stroke,
     text: Color32,
     sub: Option<String>,
+    /// Pressed right now: lights up and sinks a little.
+    lit: bool,
+    /// Tied to something pressed elsewhere (a key whose controller button is held, say).
+    linked: bool,
+}
+
+/// Mixes `a` towards `b` by `t` (0..1).
+fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgba_unmultiplied(
+        f(a.r(), b.r()),
+        f(a.g(), b.g()),
+        f(a.b(), b.b()),
+        f(a.a(), b.a()),
+    )
+}
+
+/// Soft halo around a lit slot.
+fn glow(painter: &egui::Painter, r: Rect, rounding: egui::Rounding, color: Color32, t: f32) {
+    if t <= 0.01 {
+        return;
+    }
+    for (grow, alpha) in [(9.0, 0.10), (6.0, 0.16), (3.0, 0.26)] {
+        let c = Color32::from_rgba_unmultiplied(
+            color.r(),
+            color.g(),
+            color.b(),
+            (255.0 * alpha * t) as u8,
+        );
+        let rr = egui::Rounding {
+            nw: rounding.nw + grow,
+            ne: rounding.ne + grow,
+            sw: rounding.sw + grow,
+            se: rounding.se + grow,
+        };
+        painter.rect_filled(r.expand(grow * t), rr, c);
+    }
 }
 
 /// Draws `slots` scaled to fit the available space. Returns (clicked, hovered) slot indices.
 fn slot_canvas(
     ui: &mut egui::Ui,
+    id_salt: &str,
     slots: &[Slot],
     size: (f32, f32),
     max_h: f32,
@@ -77,7 +116,29 @@ fn slot_canvas(
             },
             _ => egui::Rounding::same(base),
         };
-        theme::glass_rect(&painter, *r, rounding, lk.fill, lk.stroke);
+        let ctx = ui.ctx();
+        let t = ctx.animate_bool_with_time(egui::Id::new((id_salt, "lit", s.name)), lk.lit, 0.14);
+        let tl =
+            ctx.animate_bool_with_time(egui::Id::new((id_salt, "linked", s.name)), lk.linked, 0.2);
+        let accent = theme::p().accent;
+        glow(&painter, *r, rounding, accent, t.max(tl * 0.5));
+        // Pressed keys sink a little, like real key travel.
+        let r = &r.shrink(t * (unit * 0.05).clamp(1.0, 3.0));
+        let fill = mix(lk.fill, accent, t);
+        let stroke = if tl > 0.01 && t < 0.5 {
+            Stroke::new(
+                lk.stroke.width.max(2.0 * tl),
+                mix(lk.stroke.color, accent, tl),
+            )
+        } else {
+            Stroke::new(
+                lk.stroke.width,
+                mix(lk.stroke.color, theme::p().accent_hi, t),
+            )
+        };
+        theme::glass_rect(&painter, *r, rounding, fill, stroke);
+        let text_color = mix(lk.text, theme::p().on_accent, t);
+        let sub_color = mix(accent, theme::p().on_accent, t);
         let max_w = r.width() - 6.0;
         match &lk.sub {
             Some(sub) => {
@@ -87,7 +148,7 @@ fn slot_canvas(
                     s.label,
                     label_size,
                     max_w,
-                    lk.text,
+                    text_color,
                 );
                 fit_text(
                     &painter,
@@ -95,11 +156,11 @@ fn slot_canvas(
                     sub,
                     sub_size,
                     max_w,
-                    theme::p().accent,
+                    sub_color,
                 );
             }
             None => {
-                fit_text(&painter, r.center(), s.label, label_size, max_w, lk.text);
+                fit_text(&painter, r.center(), s.label, label_size, max_w, text_color);
             }
         }
     }
@@ -282,9 +343,9 @@ impl PadApp {
                 let keyboard = self.tab == Tab::Keyboard;
                 ui.label(
                     egui::RichText::new(if keyboard {
-                        "Click a key to choose what it does on the controller."
+                        "Press a key, or click it, to choose what it does on the controller."
                     } else {
-                        "Click a mouse button or wheel direction to choose what it does."
+                        "Click a mouse button, or press the middle or side buttons or scroll, to choose what it does."
                     })
                     .color(theme::p().text_dim),
                 );
@@ -303,8 +364,10 @@ impl PadApp {
                 };
                 let selected = self.selected_input;
                 let bindings = &self.cfg.bindings;
+                let live = &self.live;
                 let (clicked, hovered, resp) = slot_canvas(
                     ui,
+                    if keyboard { "kb" } else { "mouse" },
                     slots,
                     size,
                     max_h,
@@ -330,11 +393,14 @@ impl PadApp {
                         } else {
                             Stroke::new(1.0_f32, theme::p().line)
                         };
+                        let lit = live.source_on(src);
                         SlotLook {
                             fill,
                             stroke,
                             text: theme::p().text,
                             sub: outputs_summary(outs),
+                            lit,
+                            linked: !lit && outs.iter().any(|o| live.pad_output_on(*o)),
                         }
                     },
                 );
@@ -353,6 +419,8 @@ impl PadApp {
                     self.selected_input = Some(layout::slot_source(&slots[i]));
                 }
                 ui.add_space(8.0);
+                live_strip(ui, &self.live, &self.cfg.bindings);
+                ui.add_space(6.0);
                 legend(ui);
             });
     }
@@ -471,15 +539,17 @@ impl PadApp {
             .show(ctx, |ui| {
                 ui.label(
                     egui::RichText::new(
-                        "Click a controller button to see and change which keys drive it.",
+                        "Press a button on your controller, or click one, to see and change which keys drive it.",
                     )
                     .color(theme::p().text_dim),
                 );
                 let selected = self.selected_output;
                 let bindings = &self.cfg.bindings;
-                let max_h = (ui.available_height() - 40.0).min(620.0);
+                let live = &self.live;
+                let max_h = (ui.available_height() - 70.0).min(620.0);
                 let (clicked, hovered, resp) = slot_canvas(
                     ui,
+                    "pad",
                     layout::PAD,
                     layout::PAD_SIZE,
                     max_h,
@@ -509,6 +579,8 @@ impl PadApp {
                             stroke,
                             text: theme::p().text,
                             sub,
+                            lit: live.output_on(out),
+                            linked: false,
                         }
                     },
                 );
@@ -527,6 +599,8 @@ impl PadApp {
                     self.selected_output = Some(layout::slot_output(&layout::PAD[i]));
                 }
                 ui.add_space(8.0);
+                live_strip(ui, &self.live, &self.cfg.bindings);
+                ui.add_space(6.0);
                 legend(ui);
             });
     }
@@ -622,4 +696,65 @@ fn swatch(ui: &mut egui::Ui, fill: Color32, stroke: Color32) {
     let (r, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
     ui.painter()
         .rect(r, 3.0, fill, Stroke::new(1.5_f32, stroke));
+}
+
+/// One line of chips showing what is pressed right now and what it drives, so every input is
+/// tied visibly to its controller output on whichever page is open.
+fn live_strip(
+    ui: &mut egui::Ui,
+    live: &crate::live_view::LiveView,
+    bindings: &padbridge::bindings::Bindings,
+) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        let dot = if live.sources.is_empty() && live.outputs.is_empty() {
+            theme::p().text_dim
+        } else {
+            theme::p().accent
+        };
+        ui.label(egui::RichText::new("LIVE").color(dot).strong());
+        if live.sources.is_empty() && live.pad_outputs.is_empty() {
+            ui.label(
+                egui::RichText::new(
+                    "Press anything: keys, mouse buttons, the wheel and controller buttons light up here and on every page.",
+                )
+                .color(theme::p().text_dim),
+            );
+        }
+        for src in &live.sources {
+            let outs = bindings.outputs(*src);
+            let text = if outs.is_empty() {
+                format!("{src}")
+            } else {
+                let names: Vec<&str> = outs.iter().map(|o| o.name()).collect();
+                format!("{src} → {}", names.join(", "))
+            };
+            chip(ui, &text, !outs.is_empty());
+        }
+        for o in &live.pad_outputs {
+            chip(ui, &format!("Pad {}", o.name()), true);
+        }
+        for slot in &live.pads {
+            ui.label(
+                egui::RichText::new(format!("Controller {} connected", slot + 1))
+                    .color(theme::p().text_dim)
+                    .small(),
+            );
+        }
+    });
+}
+
+fn chip(ui: &mut egui::Ui, text: &str, strong: bool) {
+    let (fill, color) = if strong {
+        (theme::p().accent, theme::p().on_accent)
+    } else {
+        (theme::p().card_hi, theme::p().text)
+    };
+    egui::Frame::none()
+        .fill(fill)
+        .rounding(10.0)
+        .inner_margin(egui::Margin::symmetric(9.0, 3.0))
+        .show(ui, |ui| {
+            ui.label(egui::RichText::new(text).color(color));
+        });
 }
