@@ -723,16 +723,11 @@ fn live_strip(
         }
         for src in &live.sources {
             let outs = bindings.outputs(*src);
-            let text = if outs.is_empty() {
-                format!("{src}")
-            } else {
-                let names: Vec<&str> = outs.iter().map(|o| o.name()).collect();
-                format!("{src} → {}", names.join(", "))
-            };
-            chip(ui, &text, !outs.is_empty());
+            let names: Vec<&str> = outs.iter().map(|o| layout::output_short(*o)).collect();
+            chip(ui, &src.to_string(), Some(&names.join(", ")).filter(|n| !n.is_empty()));
         }
         for o in &live.pad_outputs {
-            chip(ui, &format!("Pad {}", o.name()), true);
+            chip(ui, "Pad", Some(layout::output_short(*o)));
         }
         for slot in &live.pads {
             ui.label(
@@ -744,8 +739,9 @@ fn live_strip(
     });
 }
 
-fn chip(ui: &mut egui::Ui, text: &str, strong: bool) {
-    let (fill, color) = if strong {
+/// A pill showing an input and, if it drives something, an arrow to what it drives.
+fn chip(ui: &mut egui::Ui, from: &str, to: Option<&str>) {
+    let (fill, color) = if to.is_some() {
         (theme::p().accent, theme::p().on_accent)
     } else {
         (theme::p().card_hi, theme::p().text)
@@ -755,6 +751,25 @@ fn chip(ui: &mut egui::Ui, text: &str, strong: bool) {
         .rounding(10.0)
         .inner_margin(egui::Margin::symmetric(9.0, 3.0))
         .show(ui, |ui| {
-            ui.label(egui::RichText::new(text).color(color));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.label(egui::RichText::new(from).color(color).strong());
+                if let Some(to) = to {
+                    // Painted arrow: the UI font has no arrow glyph.
+                    let (r, _) =
+                        ui.allocate_exact_size(egui::vec2(9.0, 10.0), egui::Sense::hover());
+                    let c = r.center();
+                    ui.painter().add(egui::Shape::convex_polygon(
+                        vec![
+                            Pos2::new(c.x - 3.0, c.y - 4.5),
+                            Pos2::new(c.x + 3.5, c.y),
+                            Pos2::new(c.x - 3.0, c.y + 4.5),
+                        ],
+                        color,
+                        Stroke::NONE,
+                    ));
+                    ui.label(egui::RichText::new(to).color(color));
+                }
+            });
         });
 }
