@@ -93,7 +93,7 @@ impl PadApp {
         // For screenshots: PADBRIDGE_DEMO_LIVE="W,MouseLeft" holds inputs,
         // PADBRIDGE_DEMO_PAD="A,RT" presses controller buttons.
         if let Ok(list) = std::env::var("PADBRIDGE_DEMO_LIVE") {
-            for s in list.split(',').filter_map(|n| Source::parse(n.trim())) {
+            for s in list.split(',').filter_map(|n| Source::parse(n.trim()).ok()) {
                 push_unique(&mut sources, s);
             }
         }
