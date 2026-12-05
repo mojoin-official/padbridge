@@ -724,7 +724,8 @@ fn live_strip(
         for src in &live.sources {
             let outs = bindings.outputs(*src);
             let names: Vec<&str> = outs.iter().map(|o| layout::output_short(*o)).collect();
-            chip(ui, &src.to_string(), Some(&names.join(", ")).filter(|n| !n.is_empty()));
+            let joined = names.join(", ");
+            chip(ui, &src.to_string(), (!joined.is_empty()).then_some(joined.as_str()));
         }
         for o in &live.pad_outputs {
             chip(ui, "Pad", Some(layout::output_short(*o)));
