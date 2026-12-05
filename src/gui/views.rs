@@ -353,13 +353,13 @@ impl PadApp {
                     (
                         layout::KEYBOARD,
                         layout::KEYBOARD_SIZE,
-                        ui.available_height() - 40.0,
+                        ui.available_height() - 80.0,
                     )
                 } else {
                     (
                         layout::MOUSE,
                         layout::MOUSE_SIZE,
-                        (ui.available_height() - 40.0).min(560.0),
+                        (ui.available_height() - 80.0).min(560.0),
                     )
                 };
                 let selected = self.selected_input;
